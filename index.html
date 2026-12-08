@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor de PDF</title>
+<style>
+  :root {
+    --desk: #dde2e8; --panel: #f7f8fa; --ink: #18202b; --muted: #5b6675; --line: #c9d0d9;
+    --blue: #1d4ed8; --blue-soft: rgba(29, 78, 216, .12); --mark: #ffe45c; --warn: #8a5a00; --warn-bg: #fff4d6;
+    --err: #b42318; --err-bg: #fde8e6;
+    --ui: "Segoe UI", system-ui, sans-serif; --title: Bahnschrift, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 var(--ui); color: var(--ink); background: var(--desk); display: grid;
+         grid-template-rows: auto 1fr; overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel);
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font: 600 19px/1 var(--title); letter-spacing: .01em; margin: 0 8px 0 0; }
+  #fname { color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spacer { flex: 1; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .btn:hover:not(:disabled) { border-color: var(--blue); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #1a43bb; }
+  .btn.danger { color: var(--err); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; }
+  .seg button { border: 0; background: none; padding: 6px 12px; cursor: pointer; border-right: 1px solid var(--line); }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+
+  main { display: grid; grid-template-columns: 128px 1fr 340px; min-height: 0; }
+  #thumbs { overflow-y: auto; padding: 12px 10px; border-right: 1px solid var(--line); background: #e8ecf0; }
+  .thumb { display: block; width: 100%; margin: 0 0 12px; padding: 0; border: 2px solid transparent; background: none;
+           cursor: pointer; text-align: center; color: var(--muted); font-size: 12px; }
+  .thumb img { display: block; width: 100%; background: #fff; box-shadow: 0 1px 3px rgba(24, 32, 43, .25); }
+  .thumb[aria-current="true"] { border-color: var(--blue); color: var(--ink); }
+  .thumb .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mark);
+                border: 1px solid #c9a800; margin-left: 4px; vertical-align: middle; }
+
+  #desk { overflow: auto; position: relative; }
+  #deskInner { padding: 28px; min-width: max-content; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  #sheet { position: relative; background: #fff; box-shadow: 0 2px 4px rgba(24, 32, 43, .18), 0 12px 32px rgba(24, 32, 43, .16); }
+  #sheet img { display: block; width: 100%; height: 100%; user-select: none; }
+  #overlay { position: absolute; inset: 0; }
+  #overlay.adding { cursor: crosshair; }
+  .box { position: absolute; border-radius: 2px; cursor: text; }
+  .box:hover { outline: 1.5px solid var(--blue); background: var(--blue-soft); }
+  .box.edited { background: color-mix(in srgb, var(--mark) 45%, transparent); mix-blend-mode: multiply; }
+  .box.sel { outline: 2px solid var(--blue); background: var(--blue-soft); }
+  .pin { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -14px; /* à esquerda do início, sem cobrir a letra */ border-radius: 50%;
+         background: var(--mark); border: 2px solid var(--ink); pointer-events: none; }
+
+  .banner { max-width: 760px; padding: 10px 14px; border-radius: 6px; background: var(--warn-bg); color: var(--warn);
+            display: flex; gap: 12px; align-items: center; }
+  .banner.info { background: #e6edfb; color: #1e3a8a; }
+
+  #empty { margin: 12vh auto 0; max-width: 460px; text-align: center; padding: 36px 28px; border: 2px dashed #a9b3bf;
+           border-radius: 10px; background: rgba(255, 255, 255, .45); }
+  #empty h2 { font: 600 22px/1.2 var(--title); margin: 0 0 8px; }
+  #empty p { color: var(--muted); margin: 0 0 18px; }
+  body.drag #empty, body.drag #desk { background: rgba(29, 78, 216, .08); }
+
+  aside { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  #editor { padding: 16px; border-bottom: 1px solid var(--line); }
+  aside h2 { font: 600 15px/1.2 var(--title); margin: 0 0 10px; }
+  .hint { color: var(--muted); margin: 0; }
+  .orig { font-size: 12.5px; color: var(--muted); background: #eef1f4; padding: 6px 8px; border-radius: 4px;
+          margin: 0 0 10px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+  label.f { display: block; font-size: 12.5px; color: var(--muted); margin: 10px 0 4px; }
+  .in { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  textarea.in { min-height: 140px; resize: vertical; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .meta { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  #changes { flex: 1; overflow-y: auto; padding: 14px 16px; }
+  #changes ol { list-style: none; padding: 0; margin: 0; }
+  #changes li { padding: 8px 0; border-bottom: 1px solid #e2e6eb; display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  #changes li button.go { all: unset; cursor: pointer; font-size: 13px; }
+  #changes li button.go:focus-visible { outline: 2px solid var(--blue); }
+  #changes .pg { color: var(--muted); font-size: 12px; }
+  #changes del { color: var(--muted); }
+  #changes ins { text-decoration: none; background: color-mix(in srgb, var(--mark) 60%, transparent); }
+  .x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+  .x:hover { color: var(--err); background: var(--err-bg); }
+
+  #toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 20; width: min(560px, 92vw); }
+  .toast { padding: 10px 14px; border-radius: 6px; background: var(--ink); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+  .toast.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #e8c56a; }
+  .toast.err { background: var(--err-bg); color: var(--err); border: 1px solid #f0a59d; }
+
+  dialog { border: 0; border-radius: 10px; padding: 0; width: min(620px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  dialog::backdrop { background: rgba(24, 32, 43, .45); }
+  dialog form, dialog .body { padding: 20px 22px; }
+  dialog h2 { font: 600 20px/1.2 var(--title); margin: 0 0 12px; }
+  #manual .body { max-height: 70vh; overflow-y: auto; }
+  #manual h3 { font: 600 15px/1.3 var(--title); margin: 18px 0 6px; }
+  #manual p, #manual li { color: #2c3644; }
+  #manual ul { padding-left: 20px; }
+  .zoom { display: inline-flex; align-items: center; gap: 4px; }
+  .zoom span { min-width: 48px; text-align: center; color: var(--muted); }
+
+  @media (max-width: 980px) { main { grid-template-columns: 0 1fr 300px; } #thumbs { display: none; } }
+  @media (prefers-reduced-motion: no-preference) { .toast { animation: rise .18s ease-out; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Editor de PDF</h1>
+  <span id="fname"></span>
+  <button class="btn" id="btnOpen">Abrir PDF</button>
+  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  <div class="seg" role="group" aria-label="O que editar">
+    <button data-mode="span" aria-pressed="true" title="Trocar palavras ou números numa linha (T)">Trecho</button>
+    <button data-mode="block" aria-pressed="false" title="Reescrever um parágrafo inteiro (P)">Parágrafo</button>
+    <button data-mode="add" aria-pressed="false" title="Escrever texto novo onde clicar (N)">Novo texto</button>
+  </div>
+  <button class="btn" id="btnReplace" disabled>Localizar e substituir</button>
+  <button class="btn" id="btnOcr" disabled title="Para páginas escaneadas ou com texto em forma de imagem">Reconhecer texto</button>
+  <span class="zoom"><button class="btn" id="zOut" aria-label="Diminuir zoom">−</button><span id="zLbl">100%</span><button class="btn" id="zIn" aria-label="Aumentar zoom">+</button></span>
+  <span class="spacer"></span>
+  <button class="btn" id="btnUndo" disabled title="Ctrl+Z">Desfazer</button>
+  <button class="btn primary" id="btnSave" disabled>Salvar PDF editado</button>
+  <button class="btn" id="btnManual">Manual</button>
+</header>
+
+<main>
+  <nav id="thumbs" aria-label="Páginas"></nav>
+  <section id="desk" aria-label="Página">
+    <div id="deskInner">
+      <div id="empty">
+        <h2>Abra um PDF para editar</h2>
+        <p>Arraste o arquivo para cá ou use o botão abaixo. Nada sai do seu computador.</p>
+        <button class="btn primary" id="btnOpen2">Escolher PDF</button>
+      </div>
+      <div id="bannerSlot"></div>
+      <div id="sheet" hidden><div id="overlay"></div></div>
+    </div>
+  </section>
+  <aside>
+    <div id="editor"><h2>Editar</h2><p class="hint">Abra um PDF e clique num texto da página.</p></div>
+    <div id="changes"><h2>Alterações</h2><p class="hint">Nenhuma alteração ainda.</p></div>
+  </aside>
+</main>
+
+<div id="toasts" aria-live="polite"></div>
+
+<dialog id="dlgReplace">
+  <form method="dialog" id="formReplace">
+    <h2>Localizar e substituir</h2>
+    <label class="f" for="rFind">Localizar</label>
+    <input class="in" id="rFind" required>
+    <label class="f" for="rRepl">Substituir por</label>
+    <input class="in" id="rRepl">
+    <label class="meta"><input type="checkbox" id="rCase"> Diferenciar maiúsculas e minúsculas</label>
+    <p class="meta">Troca em todas as páginas, mantendo a fonte de cada trecho. Uma palavra que muda de estilo no meio (parte em negrito, por exemplo) não é encontrada; edite essa no modo Trecho.</p>
+    <div class="row"><button class="btn primary" value="ok">Substituir tudo</button><button class="btn" value="cancel" formnovalidate>Cancelar</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgPass">
+  <form method="dialog" id="formPass">
+    <h2>Este PDF tem senha</h2>
+    <p class="hint" id="passMsg">Digite a senha para abrir o arquivo.</p>
+    <label class="f" for="pass">Senha</label>
+    <input class="in" id="pass" type="password" autocomplete="off" required>
+    <div class="row"><button class="btn primary" value="ok">Abrir</button><button class="btn" value="cancel" formnovalidate>Cancelar</button></div>
+  </form>
+</dialog>
+
+<dialog id="manual">
+  <div class="body">
+    <h2>Manual do Editor de PDF</h2>
+    <p>O editor apaga o texto original de verdade e escreve o novo no lugar, com a mesma fonte, tamanho e cor sempre que possível. O texto antigo não fica escondido embaixo: some do arquivo, inclusive da busca e do copiar e colar.</p>
+
+    <h3>Abrir</h3>
+    <p>Clique em Abrir PDF ou arraste o arquivo para a área cinza. Se o PDF tiver senha, o editor pede a senha. O arquivo salvo depois sai sem senha.</p>
+
+    <h3>Trocar uma palavra ou número (Trecho)</h3>
+    <ul>
+      <li>Passe o mouse sobre a página: cada trecho editável ganha um contorno azul.</li>
+      <li>Clique, digite o texto novo ao lado e aperte Enter.</li>
+      <li>Em tabelas com valores alinhados à direita, escolha Alinhar pelo fim antes de aplicar.</li>
+      <li>Se o texto novo for mais comprido, o editor comprime um pouco as letras para caber. Se mesmo assim não couber, aparece um aviso.</li>
+      <li>Para apagar um trecho, use Apagar trecho.</li>
+    </ul>
+
+    <h3>Reescrever um parágrafo (Parágrafo)</h3>
+    <p>Clique no parágrafo e edite o texto completo. As linhas são quebradas de novo automaticamente, com o mesmo espaçamento do original. Se o texto crescer, ele ocupa o espaço livre abaixo; só reduz a fonte quando não há mais espaço. Linha em branco no texto vira parágrafo novo.</p>
+
+    <h3>Escrever texto novo (Novo texto)</h3>
+    <p>Clique no ponto da página onde a linha deve começar, digite e escolha fonte, tamanho e cor.</p>
+
+    <h3>Localizar e substituir</h3>
+    <p>Troca um nome, número ou expressão em todas as páginas de uma vez. Cada ocorrência vira uma alteração na lista, que dá para desfazer uma por uma.</p>
+
+    <h3>PDF escaneado</h3>
+    <p>Quando a página é uma foto ou digitalização, não existe texto para editar. Clique em Reconhecer texto: o editor lê a página (precisa de internet na primeira vez para baixar o leitor em português) e as linhas viram trechos editáveis. Ao trocar, ele apaga aquela faixa da imagem e escreve por cima com a cor do papel e da tinta da própria página. A fonte usada é Arial, então confira se combina.</p>
+
+    <h3>Desfazer e conferir</h3>
+    <ul>
+      <li>Desfazer (Ctrl+Z) volta a última ação. O X em cada item da lista de Alterações desfaz só aquele.</li>
+      <li>Trechos alterados ficam marcados em amarelo; as miniaturas com ponto amarelo têm alterações.</li>
+      <li>Esc cancela a seleção. T, P e N trocam o modo de edição.</li>
+    </ul>
+
+    <h3>Salvar</h3>
+    <p>Salvar PDF editado baixa uma cópia com "-editado" no nome. O arquivo original não é alterado.</p>
+
+    <h3>Limites</h3>
+    <ul>
+      <li>PDF com assinatura digital: qualquer edição invalida a assinatura. O editor avisa quando encontra uma.</li>
+      <li>Texto vertical ou inclinado não aparece para edição.</li>
+      <li>Quando a fonte embutida no PDF não tem uma letra nova (por exemplo um "5" que não existia no documento), o editor troca a fonte daquele trecho. Aberto pelo atalho no computador, usa a mesma família instalada no Windows. Na versão online, usa Helvetica, Times ou Courier, conforme o estilo do texto.</li>
+      <li>Na versão online, o PDF é processado no próprio navegador e não é enviado a nenhum servidor. A primeira visita baixa o editor e leva alguns segundos.</li>
+      <li>Campos de formulário preenchíveis não são editados aqui.</li>
+    </ul>
+    <div class="row"><button class="btn primary" onclick="this.closest('dialog').close()">Fechar</button></div>
+  </div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = { pages: [], cur: 0, zoom: 1, mode: "span", items: {}, ocr: {}, edits: [], history: [], sel: null,
+            ver: 0, name: "", signed: false, dirty: false, file: null };
+const DPR = window.devicePixelRatio || 1;
+$("#sheet").prepend(Object.assign(new Image(), { id: "pageImg", alt: "" }));  // ganha src ao abrir o PDF
+const scale = () => S.zoom * 4 / 3; // 100% = tamanho real (1 pt = 4/3 px)
+
+// ---------- motor: servidor local (o .bat) ou o mesmo Python no navegador (GitHub Pages) ----------
+let MODE = "server", PY = null, pyodide = null;
+async function boot() {
+  try { const r = await fetch("ping"); if (r.ok && (await r.text()) === "editor-pdf") return; } catch {}
+  MODE = "wasm";
+  const p = $("#empty p"), msg = p.textContent, btns = ["#btnOpen", "#btnOpen2"].map(s => $(s));
+  btns.forEach(b => b.disabled = true);
+  p.textContent = "Preparando o editor no navegador. Na primeira visita leva alguns segundos.";
+  try {
+    await loadScript("https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js");
+    pyodide = await loadPyodide();
+    await pyodide.loadPackage("pymupdf");
+    pyodide.FS.writeFile("editor_pdf.py", await (await fetch("editor_pdf.py")).text());
+    PY = pyodide.pyimport("editor_pdf").route;
+    p.textContent = msg;
+  } catch (e) {
+    p.textContent = "Não foi possível carregar o editor. Confira a conexão com a internet e recarregue a página.";
+    throw e;
+  } finally { btns.forEach(b => b.disabled = false); }
+}
+const ready = boot();
+async function call(path, opts = {}) {  // mesma interface do fetch nos dois modos
+  if (MODE === "server") return fetch(path, opts);
+  const u = new URL(path, location.href);
+  const body = opts.body instanceof Blob ? new Uint8Array(await opts.body.arrayBuffer())
+             : typeof opts.body === "string" ? new TextEncoder().encode(opts.body) : new Uint8Array();
+  const q = pyodide.toPy(Object.fromEntries(u.searchParams)), h = pyodide.toPy(opts.headers || {});
+  const res = PY(opts.method || "GET", "/" + u.pathname.split("/").pop(), q, body, h);
+  q.destroy(); h.destroy();
+  const [code, type, data] = res.toJs(); res.destroy();
+  return new Response(data, { status: code, headers: { "Content-Type": type } });
+}
+async function setImg(img, path) {
+  if (MODE === "server") { img.src = path; return; }
+  const blob = await (await call(path)).blob();
+  if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(blob);
+}
+async function api(path, opts = {}) {
+  await ready;
+  const r = await call(path, opts);
+  const type = r.headers.get("Content-Type") || "";
+  if (type.includes("json")) {
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || "O servidor respondeu com erro.");
+    return j;
+  }
+  if (!r.ok) throw new Error("O servidor respondeu com erro " + r.status + ".");
+  return r;
+}
+function toast(msg, kind = "", ms = 4200) {
+  const t = document.createElement("div");
+  t.className = "toast " + kind; t.textContent = msg; t.role = kind === "err" ? "alert" : "status";
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), kind ? ms * 2 : ms);
+}
+const fail = e => toast(e.message || String(e), "err");
+
+// ---------- abrir ----------
+async function openFile(file, password = "") {
+  if (!file) return;
+  if (S.dirty && !confirm("As alterações do PDF atual ainda não foram salvas. Abrir outro mesmo assim?")) return;
+  try {
+    const headers = { "X-Name": encodeURIComponent(file.name) };
+    if (password) headers["X-Password"] = password;
+    const j = await api("open", { method: "POST", body: file, headers });
+    if (j.needPassword) {
+      $("#passMsg").textContent = j.wrong ? "Senha incorreta. Tente de novo." : "Digite a senha para abrir o arquivo.";
+      $("#pass").value = ""; S.file = file; $("#dlgPass").showModal(); return;
+    }
+    Object.assign(S, { pages: j.pages, cur: 0, items: {}, ocr: {}, edits: [], history: [], sel: null, ver: S.ver + 1,
+                       name: file.name, signed: j.signed, dirty: false });
+    $("#fname").textContent = file.name; $("#fname").title = file.name;
+    $("#empty").hidden = true; $("#sheet").hidden = false;
+    for (const b of ["#btnReplace", "#btnOcr", "#btnSave"]) $(b).disabled = false;
+    fitWidth(); buildThumbs(); await showPage(0); renderChanges(); renderEditor();
+    if (j.signed) toast("Este PDF tem assinatura digital. Salvar com alterações invalida a assinatura.", "warn");
+  } catch (e) { fail(e); }
+}
+$("#formPass").addEventListener("submit", e => {
+  if (e.submitter?.value === "ok") openFile(S.file, $("#pass").value);
+});
+
+// ---------- páginas ----------
+function fitWidth() {
+  const avail = $("#desk").clientWidth - 64, p = S.pages[0];
+  if (p) S.zoom = Math.max(0.5, Math.min(2, Math.round(avail / (p.w * 4 / 3) * 10) / 10));
+  $("#zLbl").textContent = Math.round(S.zoom * 100) + "%";
+}
+function buildThumbs() {
+  const nav = $("#thumbs"); nav.innerHTML = "";
+  S.pages.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.className = "thumb"; b.dataset.p = i;
+    b.innerHTML = `<img loading="lazy" alt="" style="aspect-ratio:${p.w}/${p.h}"><span>${i + 1}</span>`;
+    b.onclick = () => showPage(i);
+    nav.append(b);
+  });
+  refreshThumbs();
+}
+async function refreshThumbs(only) {  // only: páginas que mudaram (sem ele, todas)
+  const touched = new Set(S.edits.map(e => e.page));
+  for (const b of document.querySelectorAll(".thumb")) {
+    const i = +b.dataset.p;
+    if (!only || only.has(i)) await setImg(b.querySelector("img"), `render?page=${i}&zoom=0.3&v=${S.ver}`);
+    b.setAttribute("aria-current", i === S.cur);
+    b.querySelector(".dot")?.remove();
+    if (touched.has(i)) b.querySelector("span").insertAdjacentHTML("afterend", '<span class="dot" title="Página alterada"></span>');
+  }
+}
+async function showPage(i) {
+  S.cur = i; S.sel = null;
+  const p = S.pages[i], sc = scale();
+  const sheet = $("#sheet");
+  sheet.style.width = p.w * sc + "px"; sheet.style.height = p.h * sc + "px";
+  setImg($("#pageImg"), `render?page=${i}&zoom=${(sc * DPR).toFixed(3)}&v=${S.ver}`);
+  $("#pageImg").alt = `Página ${i + 1} de ${S.pages.length}`;
+  document.querySelectorAll(".thumb").forEach(b => b.setAttribute("aria-current", +b.dataset.p === i));
+  if (!S.items[i]) {
+    try { S.items[i] = await api(`items?page=${i}`); } catch (e) { fail(e); S.items[i] = { spans: [], blocks: [] }; }
+  }
+  if (S.cur !== i) return;
+  drawBanner(); drawBoxes(); renderEditor();
+}
+function drawBanner() {
+  const it = S.items[S.cur], slot = $("#bannerSlot");
+  slot.innerHTML = "";
+  if (!it || S.ocr[S.cur] || it.spans.length) return;
+  const b = document.createElement("div");
+  b.className = "banner";
+  b.innerHTML = it.scanned
+    ? `<span>Esta página é uma imagem escaneada, sem texto para editar.</span>`
+    : `<span>Esta página não tem texto editável. O texto pode estar desenhado como imagem.</span>`;
+  const btn = document.createElement("button");
+  btn.className = "btn"; btn.textContent = "Reconhecer texto"; btn.onclick = runOcr;
+  b.append(btn); slot.append(b);
+}
+
+// ---------- caixas clicáveis ----------
+function currentTargets() {
+  const it = S.items[S.cur] || { spans: [], blocks: [] };
+  if (S.mode === "block") return it.blocks.map(b => ({ ...b, kind: "block" }));
+  if (S.mode === "span") return [...it.spans.map(s => ({ ...s, kind: "span" })),
+                                 ...(S.ocr[S.cur] || []).map(o => ({ ...o, kind: "ocr" }))];
+  return [];
+}
+const editOf = key => S.edits.find(e => e.key === key);
+const blockKeyOfSpan = key => { const [p, b] = key.split(":"); return `${p}:b${b}`; };
+function drawBoxes() {
+  const ov = $("#overlay"), sc = scale();
+  ov.innerHTML = ""; ov.className = S.mode === "add" ? "adding" : "";
+  for (const t of currentTargets()) {
+    const [x0, y0, x1, y1] = t.bbox;
+    const d = document.createElement("div");
+    d.className = "box"; d.dataset.key = t.key;
+    Object.assign(d.style, { left: x0 * sc - 1 + "px", top: y0 * sc - 1 + "px",
+                             width: (x1 - x0) * sc + 2 + "px", height: (y1 - y0) * sc + 2 + "px" });
+    const blockEdited = t.kind === "span" && editOf(blockKeyOfSpan(t.key));
+    if (editOf(t.key) || blockEdited) d.classList.add("edited");
+    if (S.sel?.key === t.key) d.classList.add("sel");
+    d.title = blockEdited ? "Parágrafo reescrito: edite no modo Parágrafo" : t.text;
+    d.onclick = ev => { ev.stopPropagation(); select(t); };
+    ov.append(d);
+  }
+  for (const e of S.edits.filter(e => e.kind === "add" && e.page === S.cur)) {
+    const pin = document.createElement("div");
+    pin.className = "pin"; pin.style.left = e.x * sc + "px"; pin.style.top = e.y * sc + "px";
+    ov.append(pin);
+  }
+}
+$("#overlay").addEventListener("click", ev => {
+  if (S.mode !== "add" || !S.pages.length) return;
+  const r = $("#overlay").getBoundingClientRect(), sc = scale();
+  S.sel = { kind: "add", x: (ev.clientX - r.left) / sc, y: (ev.clientY - r.top) / sc };
+  drawBoxes(); renderEditor();
+  const pin = document.createElement("div");
+  pin.className = "pin"; pin.style.left = ev.clientX - r.left + "px"; pin.style.top = ev.clientY - r.top + "px";
+  $("#overlay").append(pin);
+});
+function select(t) {
+  if (t.kind === "span" && editOf(blockKeyOfSpan(t.key))) {  // parágrafo já reescrito: edita como parágrafo
+    setMode("block");
+    t = { ...S.items[S.cur].blocks.find(b => b.key === blockKeyOfSpan(t.key)), kind: "block" };
+  }
+  S.sel = t; drawBoxes(); renderEditor();
+}
+
+// ---------- painel de edição ----------
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function alignSeg(opts, val) {
+  return `<div class="seg" role="group" aria-label="Alinhamento" id="alignSeg">${opts.map(([v, l]) =>
+    `<button type="button" data-v="${v}" aria-pressed="${v === val}">${l}</button>`).join("")}</div>`;
+}
+function renderEditor() {
+  const box = $("#editor"), t = S.sel;
+  if (!S.pages.length) return;
+  if (!t) {
+    const tips = { span: "Clique num trecho da página para trocar o texto.",
+                   block: "Clique num parágrafo para reescrevê-lo por inteiro.",
+                   add: "Clique no ponto da página onde o texto novo deve começar." };
+    box.innerHTML = `<h2>Editar</h2><p class="hint">${tips[S.mode]}</p>`; return;
+  }
+  const ed = editOf(t.key);
+  if (t.kind === "span" || t.kind === "ocr") {
+    const align = ed?.align ?? 0;
+    box.innerHTML = `<h2>Trecho</h2><p class="orig">${esc(t.text)}</p>
+      <label class="f" for="newText">Texto novo</label>
+      <input class="in" id="newText" value="${esc(ed ? ed.text : t.text)}">
+      ${t.kind === "span" ? `<label class="f">Alinhar pelo</label>${alignSeg([[0, "Início"], [1, "Centro"], [2, "Fim"]], align)}
+      <p class="meta">${esc(t.font)}, ${t.size} pt</p>` : `<p class="meta">Linha reconhecida por leitura da imagem. Confira o texto original antes de trocar.</p>`}
+      <div class="row"><button class="btn primary" id="apply">Aplicar</button>
+      <button class="btn danger" id="del">Apagar trecho</button>
+      ${ed ? `<button class="btn" id="restore">Restaurar original</button>` : ""}</div>`;
+  } else if (t.kind === "block") {
+    const align = ed?.align ?? t.align ?? 0;
+    let text = t.text;  // leva junto as trocas já feitas em trechos deste parágrafo
+    const [p, b] = t.key.split(":b");
+    for (const e of S.edits) if (e.kind === "span" && e.key.startsWith(`${p}:${b}:`)) text = text.replace(e.old.trim(), e.text.trim());
+    box.innerHTML = `<h2>Parágrafo</h2>
+      <label class="f" for="newText">Texto do parágrafo</label>
+      <textarea class="in" id="newText">${esc(ed ? ed.text : text)}</textarea>
+      <label class="f">Alinhamento</label>${alignSeg([[0, "Esquerda"], [1, "Centro"], [2, "Direita"], [3, "Justificado"]], align)}
+      <p class="meta">Ctrl+Enter aplica. Quebra de linha no texto vira parágrafo novo.</p>
+      <div class="row"><button class="btn primary" id="apply">Aplicar</button>
+      <button class="btn danger" id="del">Apagar parágrafo</button>
+      ${ed ? `<button class="btn" id="restore">Restaurar original</button>` : ""}</div>`;
+  } else {
+    const ed2 = t.key ? editOf(t.key) : null;
+    box.innerHTML = `<h2>Novo texto</h2>
+      <label class="f" for="newText">Texto</label>
+      <textarea class="in" id="newText" style="min-height:90px">${esc(ed2?.text || "")}</textarea>
+      <div class="row">
+        <label class="meta">Fonte <select class="in" id="nFam" style="width:auto">
+          <option value="sans">Arial</option><option value="serif">Times New Roman</option><option value="mono">Courier New</option></select></label>
+        <label class="meta">Tamanho <input class="in" id="nSize" type="number" min="4" max="96" step="0.5" value="${ed2?.size || 11}" style="width:70px"></label>
+        <label class="meta">Cor <input id="nColor" type="color" value="${ed2?.color || "#000000"}"></label>
+        <label class="meta"><input type="checkbox" id="nBold" ${ed2?.bold ? "checked" : ""}> Negrito</label>
+      </div>
+      <div class="row"><button class="btn primary" id="apply">Aplicar</button><button class="btn" id="cancel">Cancelar</button>
+      ${ed2 ? `<button class="btn danger" id="del">Remover</button>` : ""}</div>`;
+    if (ed2) $("#nFam").value = ed2.family;
+  }
+  const input = $("#newText");
+  input.focus(); if (input.select && t.kind !== "add") input.select();
+  input.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" && (input.tagName === "INPUT" || ev.ctrlKey)) { ev.preventDefault(); apply(); }
+  });
+  $("#alignSeg")?.addEventListener("click", ev => {
+    const b = ev.target.closest("button"); if (!b) return;
+    $("#alignSeg").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  });
+  $("#apply").onclick = () => apply();
+  if ($("#del")) $("#del").onclick = () => apply("");
+  if ($("#restore")) $("#restore").onclick = () => commit(S.edits.filter(e => e.key !== t.key));
+  if ($("#cancel")) $("#cancel").onclick = () => { S.sel = null; drawBoxes(); renderEditor(); };
+}
+function apply(forced) {
+  const t = S.sel, text = forced ?? $("#newText").value;
+  const align = +($("#alignSeg [aria-pressed=true]")?.dataset.v || 0);
+  let edit;
+  if (t.kind === "span") edit = { kind: "span", key: t.key, text, align, old: t.text, page: S.cur };
+  else if (t.kind === "ocr") edit = { kind: "ocr", key: t.key, text, rect: t.bbox, base: t.base, old: t.text, page: S.cur };
+  else if (t.kind === "block") edit = { kind: "block", key: t.key, text, align, old: t.text, page: S.cur };
+  else {
+    if (forced === "" ) return commit(S.edits.filter(e => e.key !== t.key));
+    if (!text.trim()) return toast("Digite o texto antes de aplicar.", "warn");
+    edit = { kind: "add", key: t.key || `${S.cur}:a${Date.now()}`, page: S.cur, x: t.x, y: t.y, text,
+             size: +$("#nSize").value || 11, family: $("#nFam").value, bold: $("#nBold").checked,
+             color: $("#nColor").value, old: "" };
+  }
+  if (t.kind !== "add" && text === t.text && !editOf(t.key)) { S.sel = null; drawBoxes(); renderEditor(); return; }
+  let next = S.edits.filter(e => e.key !== edit.key);
+  if (edit.kind === "block") {  // o parágrafo substitui edições de trechos dentro dele
+    const [p, b] = edit.key.split(":b");
+    next = next.filter(e => !(e.kind === "span" && e.key.startsWith(`${p}:${b}:`)));
+  }
+  next.push(edit);
+  S.sel = null;
+  commit(next);
+}
+async function commit(next, { undo = false } = {}) {
+  try {
+    const j = await api("edits", { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ edits: next }) });
+    const prev = S.edits;
+    if (!undo) S.history.push(S.edits);
+    S.edits = next; S.ver++; S.dirty = next.length > 0 || S.history.length > 0;
+    $("#btnUndo").disabled = !S.history.length;
+    j.warnings.forEach(w => toast(w, "warn"));
+    setImg($("#pageImg"), `render?page=${S.cur}&zoom=${(scale() * DPR).toFixed(3)}&v=${S.ver}`);
+    const was = new Set(prev.map(e => JSON.stringify(e))), now = new Set(next.map(e => JSON.stringify(e)));
+    const changed = new Set([...prev.filter(e => !now.has(JSON.stringify(e))), ...next.filter(e => !was.has(JSON.stringify(e)))].map(e => e.page));
+    drawBoxes(); renderEditor(); renderChanges(); refreshThumbs(changed);
+  } catch (e) { fail(e); }
+}
+function undo() { if (S.history.length) { S.sel = null; commit(S.history.pop(), { undo: true }); } }
+
+function renderChanges() {
+  const box = $("#changes");
+  if (!S.edits.length) { box.innerHTML = `<h2>Alterações</h2><p class="hint">Nenhuma alteração ainda.</p>`; return; }
+  const sorted = [...S.edits].sort((a, b) => a.page - b.page);
+  box.innerHTML = `<h2>Alterações (${S.edits.length})</h2><ol>${sorted.map(e => {
+    const kind = { span: "Trecho", block: "Parágrafo", add: "Texto novo", ocr: "Trecho escaneado" }[e.kind];
+    const body = e.kind === "add" ? `<ins>${esc(e.text.slice(0, 80))}</ins>`
+      : e.text ? `<del>${esc(e.old.slice(0, 60))}</del><br><ins>${esc(e.text.slice(0, 80))}</ins>`
+      : `<del>${esc(e.old.slice(0, 60))}</del> <span class="pg">(apagado)</span>`;
+    return `<li><button class="go" data-key="${esc(e.key)}"><span class="pg">Pág. ${e.page + 1}, ${kind}</span><br>${body}</button>
+      <button class="x" data-key="${esc(e.key)}" aria-label="Desfazer esta alteração" title="Desfazer esta alteração">✕</button></li>`;
+  }).join("")}</ol>`;
+  box.querySelectorAll(".x").forEach(b => b.onclick = () => commit(S.edits.filter(e => e.key !== b.dataset.key)));
+  box.querySelectorAll(".go").forEach(b => b.onclick = async () => {
+    const e = editOf(b.dataset.key);
+    if (e.page !== S.cur) await showPage(e.page);
+    if (e.kind === "add") { setMode("add"); S.sel = { kind: "add", key: e.key, x: e.x, y: e.y }; drawBoxes(); renderEditor(); return; }
+    setMode(e.kind === "block" ? "block" : "span");
+    const t = currentTargets().find(x => x.key === e.key);
+    if (t) select(t);
+  });
+}
+
+// ---------- modos, zoom, atalhos ----------
+function setMode(m) {
+  S.mode = m; S.sel = null;
+  document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === m));
+  drawBoxes(); renderEditor();
+}
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+function setZoom(z) {
+  S.zoom = Math.max(0.4, Math.min(3, Math.round(z * 10) / 10));
+  $("#zLbl").textContent = Math.round(S.zoom * 100) + "%";
+  if (S.pages.length) showPage(S.cur);
+}
+$("#zIn").onclick = () => setZoom(S.zoom + 0.1);
+$("#zOut").onclick = () => setZoom(S.zoom - 0.1);
+document.addEventListener("keydown", ev => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (ev.ctrlKey && ev.key.toLowerCase() === "z" && !typing) { ev.preventDefault(); undo(); }
+  else if (ev.key === "Escape" && S.sel) { S.sel = null; drawBoxes(); renderEditor(); }
+  else if (!typing && !ev.ctrlKey && !ev.altKey && S.pages.length) {
+    const m = { t: "span", p: "block", n: "add" }[ev.key.toLowerCase()];
+    if (m) setMode(m);
+    if (ev.key === "PageDown" && S.cur < S.pages.length - 1) showPage(S.cur + 1);
+    if (ev.key === "PageUp" && S.cur > 0) showPage(S.cur - 1);
+  }
+});
+$("#btnUndo").onclick = undo;
+$("#btnSave").onclick = async () => {
+  try {
+    const blob = await (await api("save")).blob();
+    const a = Object.assign(document.createElement("a"), {
+      href: URL.createObjectURL(blob), download: S.name.replace(/\.pdf$/i, "") + "-editado.pdf" });
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    S.dirty = false;
+    toast(`PDF salvo: ${a.download} (na pasta de downloads do navegador).`);
+  } catch (e) { fail(e); }
+};
+$("#btnOpen").onclick = $("#btnOpen2").onclick = () => $("#file").click();
+$("#file").onchange = e => { openFile(e.target.files[0]); e.target.value = ""; };
+$("#btnManual").onclick = () => $("#manual").showModal();
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("drag"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drag"); });
+document.addEventListener("drop", e => {
+  e.preventDefault(); document.body.classList.remove("drag");
+  const f = [...e.dataTransfer.files].find(f => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
+  f ? openFile(f) : toast("Solte um arquivo PDF.", "warn");
+});
+window.addEventListener("beforeunload", e => { if (S.dirty) e.preventDefault(); });
+
+// ---------- localizar e substituir ----------
+$("#btnReplace").onclick = () => { $("#dlgReplace").showModal(); $("#rFind").focus(); };
+$("#formReplace").addEventListener("submit", async e => {
+  if (e.submitter?.value !== "ok") return;
+  try {
+    const j = await api("replace", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ find: $("#rFind").value, repl: $("#rRepl").value, case: $("#rCase").checked, edits: S.edits }) });
+    if (!j.count) return toast(`Nada encontrado para “${$("#rFind").value}”.`, "warn");
+    await commit(j.edits);
+    toast(`${j.count} ocorrência(s) substituída(s).`);
+  } catch (err) { fail(err); }
+});
+
+// ---------- OCR (páginas escaneadas) ----------
+let ocrWorker = null;
+function loadScript(src) {
+  return new Promise((ok, no) => {
+    const s = document.createElement("script"); s.src = src; s.onload = ok;
+    s.onerror = () => no(new Error("Não foi possível baixar o leitor de texto. Verifique a conexão com a internet."));
+    document.head.append(s);
+  });
+}
+async function runOcr() {
+  const p = S.cur, btn = $("#btnOcr");
+  btn.disabled = true; btn.textContent = "Lendo a página…";
+  try {
+    if (!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+    if (!ocrWorker) ocrWorker = await Tesseract.createWorker("por", 1, {
+      logger: m => { if (m.status === "recognizing text") btn.textContent = `Lendo a página… ${Math.round(m.progress * 100)}%`; } });
+    const Z = 3; // 216 dpi: bom para leitura
+    const { data } = await ocrWorker.recognize(await (await call(`render?page=${p}&zoom=${Z}&orig=1`)).blob());
+    const lines = (data.lines || []).filter(l => l.text.trim() && l.confidence > 30);
+    S.ocr[p] = lines.map((l, i) => ({
+      key: `${p}:o${i}`, text: l.text.trim(),
+      bbox: [l.bbox.x0 / Z, l.bbox.y0 / Z, l.bbox.x1 / Z, l.bbox.y1 / Z],
+      base: ((l.baseline?.y0 ?? l.bbox.y1) + (l.baseline?.y1 ?? l.bbox.y1)) / 2 / Z,
+    }));
+    toast(lines.length ? `${lines.length} linhas reconhecidas na página ${p + 1}. Clique numa delas para editar.`
+                       : "Nenhum texto reconhecido nesta página.", lines.length ? "" : "warn");
+    if (S.cur === p) { setMode("span"); drawBanner(); }
+  } catch (e) { fail(e); }
+  btn.disabled = false; btn.textContent = "Reconhecer texto";
+}
+$("#btnOcr").onclick = runOcr;
+</script>
+</body>
+</html>
